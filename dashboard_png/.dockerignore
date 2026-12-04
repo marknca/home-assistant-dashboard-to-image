@@ -2,6 +2,7 @@
 !Dockerfile
 !requirements.txt
 !renderer.py
+!ha_dashboard.py
 !catalog.py
 !manager.py
 !app.py

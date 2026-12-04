@@ -13,6 +13,6 @@ COPY static ./static
 LABEL io.hass.name="Dashboard PNG" \
       io.hass.description="Scheduled HTML and Home Assistant dashboard rendering" \
       io.hass.type="addon" \
-      io.hass.version="1.2.0"
+      io.hass.version="1.2.1"
 
 CMD ["python3", "/app/app.py"]

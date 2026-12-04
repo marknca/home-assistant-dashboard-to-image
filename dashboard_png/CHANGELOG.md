@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+- Include `ha_dashboard.py` in the Docker build context; the prior allowlist excluded it and prevented 1.2.0 from building.
+- Add a packaging regression check for every Dockerfile COPY input and its build-context allowlist entries.
+
 ## 1.2.0
 
 - Add a per-profile source selector for HTML files/web pages or authenticated Home Assistant dashboards.

@@ -1,5 +1,5 @@
 name: Dashboard PNG
-version: "1.2.0"
+version: "1.2.1"
 slug: dashboard_png
 description: Render HTML or Home Assistant dashboards to scheduled PNG images.
 arch:
