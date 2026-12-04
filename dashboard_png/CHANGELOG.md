@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- Add a per-profile source selector for HTML files/web pages or authenticated Home Assistant dashboards.
+- Configure a Home Assistant dashboard/view path and long-lived access token; support Lovelace views and the built-in Home dashboard.
+- Wait for live HA connection, selected view, fonts, and visible shadow-DOM images before capturing; preserve the prior PNG on authentication, wrong-view, and loading errors.
+- Keep tokens in private app data, redact them from settings APIs, and isolate authentication to the configured HA origin in a fresh browser context.
+- Allow HTML and HA profiles to share existing rotations and time-of-day schedules; preserve existing profiles as HTML on upgrade.
+- Add configuration, credential storage, authenticated browser, and source-selector UI regression tests.
+
 ## 1.1.0
 
 - Add a Home Assistant ingress UI with dashboard selection, creation, duplication, settings, previews, and immediate rendering.

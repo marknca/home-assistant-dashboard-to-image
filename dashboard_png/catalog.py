@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -12,7 +13,7 @@ import tempfile
 import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from renderer import Config, ConfigError
+from renderer import Config, ConfigError, http_url, origin_key
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -58,6 +59,7 @@ def validate_settings(raw, config_dir: Path, previous=None, now=None):
     dashboards = []
     ids = set()
     filenames = set()
+    old_profiles = {row["id"]: row for row in (previous or {}).get("dashboards", [])}
 
     def reserve(filename):
         # Case-insensitive uniqueness also works on case-insensitive development mounts.
@@ -72,7 +74,15 @@ def validate_settings(raw, config_dir: Path, previous=None, now=None):
             raise ConfigError("Dashboard IDs must be unique.")
         ids.add(row["id"])
         row["publish"] = boolean(item.get("publish", True), "publish")
-        row["config"] = asdict(Config.from_mapping(item.get("config", {}), config_dir))
+        config = item.get("config", {})
+        if isinstance(config, dict) and config.get("ha_access_token", "") is None:
+            old = old_profiles.get(row["id"])
+            base = config.get("base_url")
+            if (not old or not isinstance(base, str) or not http_url(base)
+                    or origin_key(base) != origin_key(old["config"]["base_url"])):
+                raise ConfigError("Re-enter the Home Assistant access token when copying a dashboard or changing its base URL.")
+            config = {**config, "ha_access_token": old["config"].get("ha_access_token", "")}
+        row["config"] = asdict(Config.from_mapping(config, config_dir))
         if row["publish"]:
             reserve(row["config"]["filename"])
         dashboards.append(row)
@@ -151,6 +161,15 @@ def validate_settings(raw, config_dir: Path, previous=None, now=None):
     if type(revision) is not int or revision < 0:
         raise ConfigError("Invalid configuration revision.")
     return {"version": 1, "revision": revision, "dashboards": dashboards, "outputs": outputs}
+
+
+def public_settings(settings):
+    """None means a token is stored; the UI can preserve it without receiving it."""
+    result = deepcopy(settings)
+    for row in result["dashboards"]:
+        if row["config"].get("ha_access_token"):
+            row["config"]["ha_access_token"] = None
+    return result
 
 
 @dataclass(frozen=True)

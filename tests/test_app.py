@@ -70,6 +70,35 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post('/api/render', json={'key': 'dashboard:missing'}, headers={'X-Dashboard-PNG': '1'})
         self.assertEqual(response.status, 400)
 
+    async def test_ha_token_is_private_preserved_replaced_and_bound_to_origin(self):
+        settings = (await (await self.client.get('/api/settings')).json())['settings']
+        config = settings['dashboards'][0]['config']
+        config.update(source_type='home_assistant',ha_access_token='first-private-token')
+        headers = {'X-Dashboard-PNG':'1'}
+        response = await self.client.put('/api/settings', json=settings, headers=headers)
+        self.assertEqual(response.status,200)
+        self.assertNotIn('first-private-token',await response.text())
+        saved = (await response.json())['settings']
+        self.assertIsNone(saved['dashboards'][0]['config']['ha_access_token'])
+        self.assertEqual(self.manager.settings['dashboards'][0]['config']['ha_access_token'],'first-private-token')
+        self.assertNotIn('first-private-token',await (await self.client.get('/api/settings')).text())
+        self.assertNotIn('first-private-token',await (await self.client.get('/api/status')).text())
+        saved['dashboards'][0]['config']['width'] = 800
+        response = await self.client.put('/api/settings',json=saved,headers=headers)
+        self.assertEqual(response.status,200)
+        saved = (await response.json())['settings']
+        changed = copy.deepcopy(saved)
+        changed['dashboards'][0]['config']['base_url'] = 'http://other.test:8123'
+        response = await self.client.put('/api/settings',json=changed,headers=headers)
+        self.assertEqual(response.status,400)
+        self.assertNotIn('first-private-token',await response.text())
+        saved['dashboards'][0]['config']['ha_access_token'] = 'second-private-token'
+        response = await self.client.put('/api/settings',json=saved,headers=headers)
+        self.assertEqual(response.status,200)
+        self.assertNotIn('second-private-token',await response.text())
+        self.assertEqual(self.store.load(self.root/'unused')['dashboards'][0]['config']['ha_access_token'],'second-private-token')
+        self.assertEqual(self.store.path.stat().st_mode & 0o777,0o600)
+
     async def test_preview_only_serves_configured_pngs_and_rejects_symlinks(self):
         (self.root / 'www').mkdir()
         (self.root / 'www/a.png').write_bytes(b'image bytes')

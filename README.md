@@ -1,10 +1,16 @@
 # Home Assistant Dashboard PNG
 
-A Home Assistant OS app/add-on that renders multiple HTML dashboards into PNGs.
+A Home Assistant OS app/add-on that renders HTML pages and authenticated Home Assistant dashboards into PNGs.
 Use **Open Web UI → Select dashboard** to manage independent sources, dimensions,
 filenames, readiness selectors, and refresh intervals in one installation.
 Shared outputs rotate dashboards or switch at local daily/weekly times while
 clients keep requesting the same `/local/<filename>.png` URL.
+
+Choose **Source type** in each profile. HTML mode accepts a private file or web URL;
+Home Assistant mode accepts a dashboard/view path and a long-lived access token.
+The app waits for the connected view and keeps the last PNG if authentication or
+loading fails. Both types work in the same rotations and time-of-day schedules.
+See [Home Assistant dashboards](dashboard_png/DOCS.md#home-assistant-dashboards).
 
 The defaults match the 1600 × 1200 Inky dashboard in the surrounding workspace.
 That private dashboard and its credentials are deliberately not bundled here.
@@ -27,7 +33,7 @@ After this project is published to a GitHub repository:
    `https://github.com/YOUR_USERNAME/home-assistant-dashboard-png`.
 3. Find **Dashboard PNG** under **Dashboard PNG for Home Assistant** and install it.
 4. Follow [Configure the dashboard](dashboard_png/DOCS.md#configure-the-dashboard)
-   to place your HTML, set the dimensions and schedule, and start the app.
+   to choose HTML or an HA dashboard, set the dimensions and schedule, and start the app.
 
 Home Assistant builds the included Dockerfile on your device. No separately
 published container image is required. Installation downloads Chromium's container
@@ -121,6 +127,8 @@ dimensions, updated content at one filename, source assets, data readiness,
 failure preservation, and HTTP errors.
 It also exercises selecting/duplicating dashboards, saving settings, independent
 image dimensions, shared-file rotation, daily scheduling, and responsive UI layout.
+HA-source tests cover token validation and redaction, authenticated WebSocket startup,
+view readiness in shadow DOM, origin isolation, login/error preservation, and source selection.
 
 To run the management UI locally (loopback only):
 

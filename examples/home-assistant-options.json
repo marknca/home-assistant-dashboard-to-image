@@ -1,0 +1,15 @@
+{
+  "source_type": "home_assistant",
+  "source": "",
+  "base_url": "http://homeassistant:8123",
+  "ha_dashboard_path": "/home/overview",
+  "ha_access_token": "REPLACE_WITH_YOUR_LONG_LIVED_ACCESS_TOKEN",
+  "width": 1600,
+  "height": 1200,
+  "filename": "home-assistant.png",
+  "interval_seconds": 300,
+  "render_delay_ms": 2000,
+  "timeout_seconds": 60,
+  "ready_selector": "",
+  "timezone": "America/Toronto"
+}

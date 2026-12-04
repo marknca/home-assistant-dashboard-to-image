@@ -43,6 +43,11 @@ function field(label, object, key, { type = "text", wide = false, min, max, opti
     input = node("select", {}, ...options.map(([value, text]) => node("option", { value }, text)));
     input.value = object[key];
   } else input = node("input", { type, value: object[key] ?? "" });
+  if (type === "password") {
+    input.autocomplete = "new-password";
+    input.spellcheck = false;
+    input.placeholder = object[key] === null ? "Token stored — leave unchanged to keep it" : "Paste a long-lived access token";
+  }
   if (min !== undefined) input.min = min;
   if (max !== undefined) input.max = max;
   input.addEventListener("input", () => { object[key] = type === "number" ? Number(input.value) : input.value; changed(); });
@@ -79,16 +84,34 @@ function renderEditor() {
   const fields = node("div", { class: "fields" }, field("Name", row, "name", { wide: true }));
   if (section === "dashboards") {
     const c = row.config;
+    const sourceType = field("Source type", c, "source_type", { wide: true, options: [
+      ["html", "HTML file or web page"], ["home_assistant", "Home Assistant dashboard"]
+    ] });
+    sourceType.querySelector("select").addEventListener("change", () => {
+      c.ready_selector = "";
+      renderEditor();
+    });
+    fields.append(sourceType);
+    if (c.source_type === "home_assistant") {
+      fields.append(
+        field("Dashboard path or URL", c, "ha_dashboard_path", { wide: true, help: "For example /home/overview, /lovelace/0, or /dashboard-office/main. A full URL must use the base URL’s origin." }),
+        field("Home Assistant base URL", c, "base_url", { wide: true, help: "Address reachable from this app, usually http://homeassistant:8123." }),
+        field("Long-lived access token", c, "ha_access_token", { wide: true, type: "password", help: "Create a token in your HA user profile → Security. Saved tokens stay private and are not sent back to this page. Re-enter when changing the base URL." })
+      );
+    } else {
+      fields.append(
+        field("HTML path or page URL", c, "source", { wide: true, help: "Private HTML paths start with /homeassistant/." }),
+        field("Home Assistant base URL", c, "base_url", { wide: true })
+      );
+    }
     fields.append(
-      field("HTML path or page URL", c, "source", { wide: true, help: "Private HTML paths start with /homeassistant/." }),
-      field("Home Assistant base URL", c, "base_url", { wide: true }),
       field("Width (pixels)", c, "width", { type: "number", min: 1, max: 8192 }),
       field("Height (pixels)", c, "height", { type: "number", min: 1, max: 8192 }),
       field("PNG filename", c, "filename"),
       field("Refresh interval (seconds)", c, "interval_seconds", { type: "number", min: 10, max: 86400 }),
       field("Settling delay (milliseconds)", c, "render_delay_ms", { type: "number", min: 0, max: 60000 }),
       field("Capture timeout (seconds)", c, "timeout_seconds", { type: "number", min: 5, max: 300 }),
-      field("Ready selector", c, "ready_selector", { wide: true, help: "Optional. Wait for this element before capturing the image." }),
+      field("Ready selector", c, "ready_selector", { wide: true, help: c.source_type === "home_assistant" ? "Optional extra check for custom cards. The app already waits for HA to connect and the dashboard view to load. Changing source type resets this field." : "Optional. Wait for this element before capturing the image." }),
       field("Browser timezone", c, "timezone", { wide: true })
     );
     editor.append(fields, node("p", { class: "help" }, "Turn off “Publish its own PNG” to use this dashboard only in shared outputs. Its refresh interval also controls refreshes while it is selected there."));
@@ -182,7 +205,13 @@ $("add").addEventListener("click", () => {
 });
 $("duplicate").addEventListener("click", () => {
   const row = structuredClone(current()); row.id = newId(section === "dashboards" ? "dashboard" : "output"); row.name += " copy";
-  if (row.config) row.config.filename = availableFilename("dashboard"); else row.filename = availableFilename("rotation");
+  if (row.config) {
+    row.config.filename = availableFilename("dashboard");
+    if (row.config.ha_access_token === null) {
+      row.config.ha_access_token = "";
+      notice("Dashboard copied. Enter a Home Assistant access token for the copy before saving.");
+    }
+  } else row.filename = availableFilename("rotation");
   settings[section].push(row); selected = row.id; changed(); refreshSelection();
 });
 $("delete").addEventListener("click", () => {

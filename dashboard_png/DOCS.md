@@ -1,6 +1,6 @@
 # Dashboard PNG
 
-Render multiple trusted HTML dashboards with Chromium and publish PNGs at stable
+Render trusted HTML pages or authenticated Home Assistant dashboards with Chromium and publish PNGs at stable
 URLs. Each dashboard has its own source, dimensions, readiness, and refresh interval.
 Shared outputs can rotate between dashboards or switch at specified local times.
 Defaults for the first dashboard: **1600 × 1200**, **every 300 seconds**, **dashboard.png**.
@@ -39,12 +39,13 @@ file, ZIP download, or subdirectory URL. The project must first be published wit
 
 ### Configure the dashboard
 
-1. Create `dashboard/dashboard.html` inside the Home Assistant configuration
-   directory, beside `configuration.yaml`. Put any relative assets in the same
-   dashboard directory. You can use your existing HTML or the included example.
-2. Set the initial options below, save, and start the app. Enable **Start on boot**.
-3. Select **Open Web UI** to manage dashboards and shared outputs.
-   Choose a dashboard with **Select dashboard**, edit its settings, and **Save changes**.
+1. Start the app and enable **Start on boot**.
+2. Select **Open Web UI**, then choose a profile with **Select dashboard** or **Add dashboard**.
+3. Choose **Source type**: **HTML file or web page**, or **Home Assistant dashboard**.
+   For HTML, put `dashboard/dashboard.html` beside `configuration.yaml`, with any
+   relative assets in that dashboard directory, and configure its path. For a native
+   HA dashboard, follow [Home Assistant dashboards](#home-assistant-dashboards) below.
+   Configure dimensions, filename, and refresh interval, then **Save changes**.
 4. Read the app logs for `Updated dashboard.png from dashboard default (1600 × 1200)`.
 
 If moving from a local install to a repository install, copy your options to the
@@ -77,12 +78,16 @@ and survive restarts, updates, and normal app backups. Do not delete the app's
 data directory when updating. Invalid saved settings stop startup rather than
 silently resetting your dashboards.
 
+Upgrading from **1.1.x to 1.2.0** keeps existing profiles as **HTML file or web page**
+sources. Existing PNG URLs, selectors, rotations, and time schedules are preserved.
+Use the web UI to add a native Home Assistant dashboard or change a profile's type.
+
 ## Multiple dashboards
 
 In **Open Web UI → Dashboards**:
 
 1. Select **Add dashboard**, or **Duplicate** an existing dashboard.
-2. Give it a name and configure the same fields used by the original app.
+2. Give it a name, choose its source type, and configure the source and capture settings.
 3. Choose a unique PNG filename, such as `office.png` or `family.png`.
 4. Save. Enabled dashboards with **Publish its own PNG** checked render independently.
 
@@ -157,8 +162,11 @@ these limits do not guarantee the hardware can meet every configured interval.
 ## Dashboard settings / initial options
 
 ```yaml
+source_type: html
 source: /homeassistant/dashboard/dashboard.html
 base_url: http://homeassistant:8123
+ha_dashboard_path: /lovelace/0
+ha_access_token: ""
 width: 1600
 height: 1200
 filename: dashboard.png
@@ -171,20 +179,66 @@ timezone: America/Toronto
 
 | Option | Meaning |
 | --- | --- |
-| `source` | An absolute local HTML path inside `/homeassistant`, or a fully qualified HTTP(S) URL. |
-| `base_url` | Reachable HTTP(S) origin used when rendering local HTML; use your HA address and port. No path, credentials, query, or fragment. Ignored for URL sources. |
+| `source_type` | `html` (default) for a local HTML file/web page, or `home_assistant` for an authenticated HA dashboard. |
+| `source` | In HTML mode, an absolute local path inside `/homeassistant`, or a fully qualified HTTP(S) URL. Ignored in Home Assistant mode. |
+| `base_url` | Reachable HTTP(S) origin for local HTML or native HA dashboards. No path, credentials, query, or fragment. Ignored for HTML URL sources. |
+| `ha_dashboard_path` | In Home Assistant mode, a dashboard/view path such as `/home/overview`, `/lovelace/0`, or `/dashboard-office/main`. Full URLs must match `base_url`'s origin. |
+| `ha_access_token` | Long-lived access token for Home Assistant mode. Stored privately in app data. Never put it in a URL. Not supplied to HTML sources. |
 | `width`, `height` | Exact output dimensions, 1–8192 each; at most 33,554,432 total pixels. |
 | `filename` | Stable PNG basename, such as `dashboard.png`. No directories; always written in `www`. |
 | `interval_seconds` | Start-to-start refresh interval, 10–86400 seconds. Slow renders skip missed intervals. |
 | `render_delay_ms` | Extra settling time after page load and optional readiness, 0–60000 ms. |
 | `timeout_seconds` | Total capture deadline including browser startup, 5–300 seconds. Must exceed the settling delay. |
-| `ready_selector` | Optional CSS selector that must become visible before capture. Empty disables this check. |
+| `ready_selector` | Optional CSS selector that must become visible before capture. HA mode also waits automatically for its connected dashboard/view, even when this is empty. |
 | `timezone` | IANA timezone for browser dates and times, e.g. `America/Toronto` or `Europe/London`. |
 
 These options initialize Default once. Thereafter, edit these fields through
 **Open Web UI** and save; no restart is needed. Edits to source HTML and assets
 are picked up automatically on the next render. **Render now** queues an immediate
 render. Restarting queues all enabled outputs.
+
+## Home Assistant dashboards
+
+1. In the web UI, choose **Source type → Home Assistant dashboard**.
+2. Set **Home Assistant base URL** to an address reachable from the app, normally
+   `http://homeassistant:8123`. Use the final address if your server redirects.
+3. Open the desired dashboard and view in Home Assistant. Copy its path into
+   **Dashboard path or URL**, for example `/dashboard-office/main`.
+   The built-in Home dashboard uses `/home/overview` on recent HA versions;
+   older Overview dashboards commonly use `/lovelace/0`. Use your actual path.
+4. In your HA user profile, open **Security → Long-lived access tokens**, create a
+   token, and paste it into **Long-lived access token**. Its user must be able to
+   view that dashboard and its entities. Save, then select **Render now**.
+
+This supports the built-in Home dashboard and Lovelace dashboards, including
+named views, numeric view indexes, subviews, and custom cards. The capture includes
+the dashboard's normal navigation and styling. It does not change your HA dashboard.
+Each capture uses a fresh browser session, authenticates, waits for the live HA
+connection and selected view, then applies the settling delay and waits for fonts
+and visible images, including images inside cards' shadow DOM. Offscreen lazy images
+do not delay the PNG. Increase the settling delay or add a ready selector for custom
+cards that fetch additional data. Switching source type clears the previous selector.
+Bad tokens, missing views, redirects to a different dashboard, and capture failures
+retain the last successful PNG instead of publishing a login page or fallback view.
+
+Tokens are stored in `/data/dashboards.json` with owner-only file permissions and
+are never returned by the settings/status APIs or printed in logs. The password
+field is blank after saving; **Token stored** means leave it unchanged to keep the
+saved token. Enter a new token to replace it. Re-enter a token when duplicating a
+profile or changing its base URL. Authentication is scoped to that exact HA origin;
+it is not attached to third-party resources or injected into HTML-mode sources.
+Back up the app's private data together with its settings.
+
+Native HA profiles work in the same rotations and daily/weekly schedules as HTML
+profiles. A shared filename can alternate between your HTML dashboard and an HA
+dashboard without changing the client's URL. See the credential-free
+[`home-assistant-options.json`](../examples/home-assistant-options.json) example
+for standalone or initial options; subsequent changes belong in **Open Web UI**.
+
+Implementation uses HA's [frontend token storage](https://github.com/home-assistant/frontend/blob/dev/src/common/auth/token_storage.ts)
+and its [long-lived-token authentication](https://contributors.home-assistant.io/core/internals/auth-api/).
+Frontend markup can change between HA releases; readiness failures are reported
+instead of overwriting a successful image.
 
 ## Local HTML and Home Assistant APIs
 
@@ -202,10 +256,9 @@ Local sources require a reachable `base_url`, even if the HTML itself is static.
 If it redirects to a different origin, configure the final origin directly.
 
 Keep source HTML containing credentials in `dashboard/`, **outside `www/`**.
-Only the resulting image needs to be public. The app does not provide authentication
-tokens or automatically log into Lovelace. HTML that calls HA APIs must supply its
-own authentication. A URL source must render without an interactive login; otherwise
-the image will show the login screen.
+Only the resulting image needs to be public. HTML that calls HA APIs must supply its
+own authentication. An HTML-mode URL must render without an interactive login;
+choose **Home Assistant dashboard** mode to authenticate and capture a native HA view.
 
 Use only HTML and URLs you trust. The Chromium container has write access to the
 Home Assistant configuration directory. Only 64-bit ARM and x86-64 are supported.

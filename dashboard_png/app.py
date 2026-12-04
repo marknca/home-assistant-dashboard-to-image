@@ -10,7 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from catalog import Store
+from catalog import Store, public_settings
 from manager import ConflictError, Manager
 from renderer import Config, ConfigError
 
@@ -51,7 +51,7 @@ def create_app(manager, *, development=False, start_worker=True):
         return web.FileResponse(STATIC / "index.html")
 
     async def settings(request):
-        return web.json_response({"settings": manager.settings,
+        return web.json_response({"settings": public_settings(manager.settings),
                                   "defaults": asdict(Config.from_mapping({}, manager.store.config_dir))})
 
     async def save(request):
@@ -59,7 +59,7 @@ def create_app(manager, *, development=False, start_worker=True):
         if not isinstance(body, dict):
             raise ConfigError("Settings must be a JSON object.")
         manager.save(body)
-        return web.json_response({"settings": manager.settings})
+        return web.json_response({"settings": public_settings(manager.settings)})
 
     async def status(request):
         return web.json_response(manager.snapshot())

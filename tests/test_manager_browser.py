@@ -18,6 +18,67 @@ from renderer import png_size
 
 @unittest.skipUnless(os.environ.get('RUN_BROWSER_TESTS') == '1', 'Set RUN_BROWSER_TESTS=1 for Chromium tests')
 class ManagerBrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_html_and_ha_source_selection_and_secret_roundtrip(self):
+        from playwright.async_api import async_playwright, expect
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings = validate_settings({'dashboards':[{'id':'default','name':'Default','config':{
+                'source': str(root/'dashboard.html'), 'ready_selector':'#connection-status',
+                'width':640,'height':480
+            }}]},root)
+            manager = Manager(Store(root/'data/dashboards.json',root),settings)
+            proxy = web.Application()
+            proxy.add_subapp('/api/hassio_ingress/test-session/',create_app(manager,development=True,start_worker=False))
+            server = TestServer(proxy)
+            await server.start_server()
+            self.addAsyncCleanup(server.close)
+            async with async_playwright() as playwright:
+                browser = await playwright.chromium.launch(headless=True,executable_path=os.environ.get('BROWSER_EXECUTABLE'))
+                self.addAsyncCleanup(browser.close)
+                page = await browser.new_page(viewport={'width':1320,'height':1200})
+                errors = []
+                page.on('pageerror',lambda error:errors.append(str(error)))
+                await page.goto(str(server.make_url('/api/hassio_ingress/test-session/index.html')))
+                await expect(page.get_by_label('Source type')).to_have_value('html')
+                await page.get_by_label('Source type').select_option('home_assistant')
+                await expect(page.get_by_label('HTML path or page URL')).to_have_count(0)
+                await expect(page.get_by_label('Ready selector',exact=True)).to_have_value('')
+                await page.get_by_label('Dashboard path or URL').fill('/home/overview')
+                await page.get_by_label('Long-lived access token').fill('browser-private-token')
+                await expect(page.get_by_label('Long-lived access token')).to_have_attribute('type','password')
+
+                async def save():
+                    async with page.expect_response(lambda response:response.url.endswith('/api/settings') and response.request.method=='PUT') as info:
+                        await page.get_by_role('button',name='Save changes').click()
+                    response = await info.value
+                    self.assertEqual(response.status,200)
+                    self.assertNotIn('browser-private-token',await response.text())
+                    await expect(page.get_by_role('button',name='Save changes')).to_be_enabled()
+
+                await save()
+                await expect(page.get_by_label('Long-lived access token')).to_have_value('')
+                await expect(page.get_by_label('Long-lived access token')).to_have_attribute('placeholder','Token stored — leave unchanged to keep it')
+                await page.get_by_label('Width (pixels)').fill('800')
+                await save()
+                self.assertEqual(manager.settings['dashboards'][0]['config']['ha_access_token'],'browser-private-token')
+                screenshots = os.environ.get('UI_SCREENSHOT_DIR')
+                if screenshots:
+                    Path(screenshots).mkdir(parents=True,exist_ok=True)
+                    await page.screenshot(path=str(Path(screenshots)/'ha-source.png'),full_page=True)
+                await page.set_viewport_size({'width':390,'height':844})
+                self.assertTrue(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+                await page.get_by_role('button',name='Duplicate',exact=True).click()
+                await expect(page.get_by_label('Long-lived access token')).to_have_attribute('placeholder','Paste a long-lived access token')
+                await page.get_by_label('Long-lived access token').fill('copy-private-token')
+                await save()
+                await page.get_by_label('Select dashboard').select_option('default')
+                await page.get_by_label('Source type').select_option('html')
+                await expect(page.get_by_label('HTML path or page URL')).to_have_value(str(root/'dashboard.html'))
+                await expect(page.get_by_label('Long-lived access token')).to_have_count(0)
+                await save()
+                self.assertEqual(manager.settings['dashboards'][0]['config']['source_type'],'html')
+                self.assertEqual(errors,[])
+
     async def test_select_edit_duplicate_rotate_and_schedule_through_ui(self):
         from playwright.async_api import async_playwright, expect
         with tempfile.TemporaryDirectory() as directory:

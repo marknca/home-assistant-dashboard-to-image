@@ -15,7 +15,7 @@ import struct
 import tempfile
 import time
 from dataclasses import dataclass, field
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 LOG = logging.getLogger("dashboard_png")
@@ -72,6 +72,8 @@ class CaptureProgress:
             details.append("Check external font downloads.")
         elif self.stage == "waiting for images":
             details.append("Check image URLs and downloads.")
+        elif self.stage.startswith("Home Assistant"):
+            details.append("Check the Home Assistant URL, access token, dashboard/view path, and user permissions.")
         if self.http_errors:
             details.append("Observed responses: " + ", ".join(f"HTTP {code}" for code in sorted(self.http_errors)) + ".")
         if 401 in self.http_errors or 403 in self.http_errors:
@@ -102,6 +104,36 @@ def http_url(value: str) -> bool:
         return False
 
 
+def origin_key(value: str):
+    parsed = urlsplit(value)
+    return (parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+
+
+def ha_origin(value: str) -> str:
+    scheme, host, port = origin_key(value)
+    host = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{host}" + (f":{port}" if port != (443 if scheme == "https" else 80) else "")
+
+
+def ha_dashboard_url(base_url: str, path: str) -> str:
+    if not path or any(char.isspace() or ord(char) < 32 for char in path) or "\\" in path:
+        raise ConfigError("Use a Home Assistant dashboard path such as /lovelace/0.")
+    parsed = urlsplit(path)
+    if http_url(path):
+        if origin_key(path) != origin_key(base_url):
+            raise ConfigError("The dashboard URL must use the same origin as the Home Assistant base URL.")
+    elif not path.startswith("/") or path.startswith("//") or parsed.scheme or parsed.netloc:
+        raise ConfigError("Use a dashboard path or a URL on the configured Home Assistant origin.")
+    decoded = unquote(parsed.path)
+    segments = decoded.strip("/").split("/")
+    if (not segments[0] or decoded.startswith("//") or "\\" in decoded
+            or any(part in (".", "..") for part in segments)
+            or any(ord(char) < 32 for char in decoded)
+            or segments[0] in {"api", "auth", "local", "config", "hassio", "onboarding"}):
+        raise ConfigError("Choose a dashboard/view path, not an API, login, settings, or local-file path.")
+    return ha_origin(base_url) + urlunsplit(("", "", parsed.path, parsed.query, parsed.fragment))
+
+
 @dataclass(frozen=True)
 class Config:
     source: str
@@ -114,6 +146,9 @@ class Config:
     timeout_seconds: int = 60
     ready_selector: str = ""
     timezone: str = "America/Toronto"
+    source_type: str = "html"
+    ha_dashboard_path: str = "/lovelace/0"
+    ha_access_token: str = field(default="", repr=False)
 
     @classmethod
     def from_mapping(cls, options: dict, config_dir: Path) -> Config:
@@ -124,7 +159,7 @@ class Config:
         values = dict(options)
         values.setdefault("source", str(config_dir / "dashboard/dashboard.html"))
         config = cls(**values)
-        for key in ("source", "base_url", "filename", "ready_selector", "timezone"):
+        for key in ("source", "base_url", "filename", "ready_selector", "timezone", "source_type", "ha_dashboard_path", "ha_access_token"):
             if not isinstance(getattr(config, key), str):
                 raise ConfigError(f"{key} must be a string.")
         limits = {
@@ -147,7 +182,15 @@ class Config:
         origin = urlsplit(config.base_url)
         if origin.path not in ("", "/") or origin.query or origin.fragment:
             raise ConfigError("base_url must be an origin, without a path, query, or fragment.")
-        if not http_url(config.source):
+        if config.source_type not in ("html", "home_assistant"):
+            raise ConfigError("source_type must be html or home_assistant.")
+        if len(config.ha_access_token) > 8192 or any(char.isspace() or ord(char) < 32 for char in config.ha_access_token):
+            raise ConfigError("Enter the access token without spaces or line breaks.")
+        if config.source_type == "home_assistant":
+            ha_dashboard_url(config.base_url, config.ha_dashboard_path)
+            if not config.ha_access_token:
+                raise ConfigError("Enter a Home Assistant long-lived access token for this dashboard.")
+        elif not http_url(config.source):
             path = Path(config.source)
             if not path.is_absolute() or not path.resolve().is_relative_to(config_dir.resolve()):
                 raise ConfigError("source must be an HTTP(S) URL or a file inside the configuration directory.")
@@ -234,6 +277,7 @@ async def capture_page(browser, config: Config, source: Path | None, progress: C
     from playwright.async_api import Error as BrowserError
 
     progress.stage = "creating the browser context"
+    from ha_dashboard import browser_storage, load_dashboard, wait_for_images
     context = await browser.new_context(
         viewport={"width": config.width, "height": config.height},
         device_scale_factor=1,
@@ -242,11 +286,14 @@ async def capture_page(browser, config: Config, source: Path | None, progress: C
         reduced_motion="reduce",
         service_workers="block",
         accept_downloads=False,
+        storage_state=browser_storage(config) if config.source_type == "home_assistant" else None,
     )
     page = await context.new_page()
     page.set_default_timeout(config.timeout_seconds * 1000)
     target = config.source
-    if source is not None:
+    if config.source_type == "home_assistant":
+        target = ha_dashboard_url(config.base_url, config.ha_dashboard_path)
+    elif source is not None:
         origin = config.base_url.rstrip("/")
         target = origin + LOCAL_PREFIX + quote(source.name)
 
@@ -291,7 +338,9 @@ async def capture_page(browser, config: Config, source: Path | None, progress: C
     page.on("requestfailed", progress.request_failed)
     page.on("pageerror", progress.script_failed)
     progress.stage = "loading the page"
-    if source is not None:
+    if config.source_type == "home_assistant":
+        await load_dashboard(page, context, config, progress)
+    elif source is not None:
         html = await asyncio.to_thread(source.read_text, encoding="utf-8-sig")
         await page.set_content(html, wait_until="load")
     else:
@@ -307,13 +356,12 @@ async def capture_page(browser, config: Config, source: Path | None, progress: C
     progress.stage = "waiting for fonts"
     await page.evaluate("() => document.fonts.ready")
     progress.stage = "waiting for images"
-    await page.wait_for_function(
-        "() => Array.from(document.images).every(image => image.complete)"
-    )
-    if not await page.evaluate(
-        "() => Array.from(document.images).every(image => image.naturalWidth > 0)"
-    ):
-        raise RenderError("A dashboard image failed to load.")
+    if config.source_type == "home_assistant":
+        await wait_for_images(page)
+    else:
+        await page.wait_for_function("() => Array.from(document.images).every(image => image.complete)")
+        if not await page.evaluate("() => Array.from(document.images).every(image => image.naturalWidth > 0)"):
+            raise RenderError("A dashboard image failed to load.")
     progress.stage = "taking the PNG screenshot"
     return await page.screenshot(
         type="png", full_page=False, scale="css",
@@ -326,7 +374,7 @@ async def capture(
     progress: CaptureProgress | None = None,
 ) -> bytes:
     progress = progress or CaptureProgress()
-    source = None if http_url(config.source) else local_source(config.source, config_dir)
+    source = None if config.source_type == "home_assistant" or http_url(config.source) else local_source(config.source, config_dir)
     # Lazy import keeps configuration and publication tests independent of Chromium.
     from playwright.async_api import Error as BrowserError, TimeoutError as BrowserTimeoutError, async_playwright
 
@@ -446,7 +494,9 @@ async def async_main(args) -> int:
         "Rendering %s × %s every %s seconds to www/%s",
         config.width, config.height, config.interval_seconds, config.filename,
     )
-    if not http_url(config.source):
+    if config.source_type == "home_assistant":
+        LOG.info("Source: authenticated Home Assistant dashboard")
+    elif not http_url(config.source):
         LOG.info("Local source: %r", config.source)
     LOG.info("Capture timeout: %s seconds; ready_selector: %s", config.timeout_seconds,
              "enabled" if config.ready_selector else "disabled")
