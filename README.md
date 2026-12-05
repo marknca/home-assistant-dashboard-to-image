@@ -1,16 +1,22 @@
 # Home Assistant Dashboard PNG
 
-A Home Assistant OS app/add-on that renders HTML pages and authenticated Home Assistant dashboards into PNGs.
+A Home Assistant OS app/add-on that renders HTML pages and authenticated Home Assistant dashboards into PNG, 1-bit BMP, or packed binary files.
 Use **Open Web UI → Select dashboard** to manage independent sources, dimensions,
 filenames, readiness selectors, and refresh intervals in one installation.
 Shared outputs rotate dashboards or switch at local daily/weekly times while
-clients keep requesting the same `/local/<filename>.png` URL.
+clients keep requesting the same `/local/<filename>` URL.
 
 Choose **Source type** in each profile. HTML mode accepts a private file or web URL;
 Home Assistant mode accepts a dashboard/view path and a long-lived access token.
-The app waits for the connected view and keeps the last PNG if authentication or
+The app waits for the connected view and keeps the last image if authentication or
 loading fails. Both types work in the same rotations and time-of-day schedules.
 See [Home Assistant dashboards](dashboard_png/DOCS.md#home-assistant-dashboards).
+
+**1-bit displays:** choose BIN or BMP in **Open Web UI → Image format**. At
+800 × 480, BIN is exactly **48,000 bytes**; BMP is **48,062 bytes** with headers
+and palette. BIN uses top-to-bottom rows, MSB first, 1 = white and 0 = black.
+Each profile and shared schedule can choose its own format. Existing PNG settings
+are preserved. See [output formats](dashboard_png/DOCS.md#output-formats-and-1-bit-displays).
 
 The defaults match the 1600 × 1200 Inky dashboard in the surrounding workspace.
 That private dashboard and its credentials are deliberately not bundled here.
@@ -121,12 +127,14 @@ python3 -m venv .venv
 RUN_BROWSER_TESTS=1 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-The ordinary suite tests configuration, schedules, and the aiohttp API. The browser suite runs offline
+The ordinary suite tests configuration, schedules, the aiohttp API, exact monochrome
+packing/file sizes, BMP headers and decoding, and failure preservation. The browser suite runs offline
 against temporary HTML and a local HTTP test server; it checks actual PNG
 dimensions, updated content at one filename, source assets, data readiness,
 failure preservation, and HTTP errors.
 It also exercises selecting/duplicating dashboards, saving settings, independent
-image dimensions, shared-file rotation, daily scheduling, and responsive UI layout.
+image dimensions, shared-file rotation, daily scheduling, format selection, the
+800 × 480 preset, monochrome publication/previews, and responsive UI layout.
 HA-source tests cover token validation and redaction, authenticated WebSocket startup,
 view readiness in shadow DOM, origin isolation, login/error preservation, and source selection.
 

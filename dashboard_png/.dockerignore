@@ -3,6 +3,7 @@
 !requirements.txt
 !renderer.py
 !ha_dashboard.py
+!image_output.py
 !catalog.py
 !manager.py
 !app.py

@@ -13,6 +13,7 @@ from aiohttp import web
 from catalog import Store, public_settings
 from manager import ConflictError, Manager
 from renderer import Config, ConfigError
+from image_output import EncodingError, preview_png
 
 STATIC = Path(__file__).parent / "static"
 
@@ -84,9 +85,25 @@ def create_app(manager, *, development=False, start_worker=True):
         path = directory / filename
         if directory.is_symlink() or path.is_symlink() or not path.is_file():
             raise web.HTTPNotFound()
+        output_format = row["config"]["output_format"] if kind == "dashboard" else row["output_format"]
+        # Raw buffers have no dimension header. Use the last successful capture's
+        # geometry, never the currently selected profile of a rotating output.
+        state = manager.status.get(f"{kind}:{ident}", {})
+        metadata = (state.get("last_success"), state.get("published_width"), state.get("published_height"))
+        if output_format == "bin" and metadata[0] is None:
+            raise web.HTTPNotFound(text="Binary preview is available after the next successful render.")
         # Read a complete snapshot and close the descriptor before sending. A UI
         # navigation can cancel an image request while another render replaces it.
-        return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type="image/png")
+        try:
+            data = await asyncio.to_thread(path.read_bytes)
+            if output_format == "bin":
+                current = manager.status.get(f"{kind}:{ident}", {})
+                if metadata != (current.get("last_success"), current.get("published_width"), current.get("published_height")):
+                    raise web.HTTPNotFound()
+            png = await asyncio.to_thread(preview_png, data, output_format, metadata[1], metadata[2])
+        except (OSError, EncodingError):
+            raise web.HTTPNotFound() from None
+        return web.Response(body=png, content_type="image/png")
 
     async def lifecycle(app):
         worker = asyncio.create_task(manager.run())

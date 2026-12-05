@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0
+
+- Add per-dashboard and shared-output format selection: original full-color PNG, 1-bit packed BIN, or 1-bit monochrome BMP, for HTML and native HA sources.
+- Convert monochrome pixels using an adjustable grayscale threshold (default 128, no dithering); composite transparency onto white.
+- Pack BIN top to bottom, MSB first, with 1 = white and 0 = black; encode BMP with a black/white palette and standard row padding.
+- Add an 800 × 480 viewport preset: 48,000 bytes for BIN or 48,062 bytes for BMP including headers and palette.
+- Preview the actual monochrome files and report published byte counts. Keep existing PNG settings and atomic failure-preserving publication.
+- Support both rotation and time-of-day schedules with independent output formats; require matching viewport dimensions for shared raw buffers.
+- Include the encoder and pinned Pillow dependency in the Docker build, with byte-level, decoding, scheduler, API, and real-browser regression checks.
+
 ## 1.2.1
 
 - Include `ha_dashboard.py` in the Docker build context; the prior allowlist excluded it and prevented 1.2.0 from building.

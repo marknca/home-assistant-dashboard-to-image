@@ -14,6 +14,7 @@ import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from renderer import Config, ConfigError, http_url, origin_key
+from image_output import EncodingError, validate_output
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -64,7 +65,7 @@ def validate_settings(raw, config_dir: Path, previous=None, now=None):
     def reserve(filename):
         # Case-insensitive uniqueness also works on case-insensitive development mounts.
         if filename.casefold() in filenames:
-            raise ConfigError("Output filenames must be unique. Turn off a dashboard's own PNG before reusing its filename for a shared output.")
+            raise ConfigError("Output filenames must be unique. Turn off a dashboard's own image before reusing its filename for a shared output.")
         filenames.add(filename.casefold())
 
     for item in bounded_list(raw.get("dashboards", []), "Dashboards"):
@@ -92,14 +93,18 @@ def validate_settings(raw, config_dir: Path, previous=None, now=None):
     output_ids = set()
     old_outputs = {row["id"]: row for row in (previous or {}).get("outputs", [])}
     for item in bounded_list(raw.get("outputs", []), "Shared outputs"):
-        object_keys(item, {"id", "name", "enabled", "filename", "mode", "timezone", "rotation", "schedule", "anchor"}, "Shared output")
+        object_keys(item, {"id", "name", "enabled", "filename", "mode", "timezone", "rotation", "schedule", "anchor", "output_format", "mono_threshold"}, "Shared output")
         row = named(item)
         if row["id"] in output_ids:
             raise ConfigError("Shared output IDs must be unique.")
         output_ids.add(row["id"])
         filename = item.get("filename", "")
-        if not isinstance(filename, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.png", filename):
-            raise ConfigError("Shared output filename must be a simple .png filename.")
+        row["output_format"] = item.get("output_format", "png")
+        row["mono_threshold"] = item.get("mono_threshold", 128)
+        try:
+            validate_output(row["output_format"], filename, row["mono_threshold"])
+        except EncodingError as error:
+            raise ConfigError(str(error)) from None
         reserve(filename)
         row["filename"] = filename
         if item.get("mode") not in ("rotation", "schedule"):
@@ -146,6 +151,11 @@ def validate_settings(raw, config_dir: Path, previous=None, now=None):
                     occupied.add((day, at))
                 row["schedule"].append({"dashboard_id": reference(entry), "at": at,
                                         "days": [day for day in DAYS if day in days]})
+        if row["output_format"] == "bin":
+            entries = row["rotation"] if row["mode"] == "rotation" else row["schedule"]
+            sizes = {(profiles[entry["dashboard_id"]]["config"]["width"], profiles[entry["dashboard_id"]]["config"]["height"]) for entry in entries}
+            if len(sizes) > 1:
+                raise ConfigError("All dashboards in a shared binary output must use the same width and height; .bin has no dimension header.")
         old = old_outputs.get(row["id"])
         if old and old["mode"] == row["mode"] and old["rotation"] == row["rotation"]:
             anchor = old["anchor"]

@@ -7,7 +7,7 @@ import logging
 import time
 
 from catalog import Store, select_dashboard, validate_settings
-from renderer import Config, ConfigError, RenderError, render_png, write_png
+from renderer import Config, ConfigError, RenderError, render_image, write_image
 
 LOG = logging.getLogger("dashboard_png")
 
@@ -29,7 +29,7 @@ class Manager:
     def __init__(self, store: Store, settings, executable_path=None, clock=time.time, capture=None):
         self.store, self.settings = store, settings
         self.executable_path, self.clock = executable_path, clock
-        self.capture = capture or render_png
+        self.capture = capture or render_image
         self.status = {}
         self.requested = set()
         self.wake = asyncio.Event()
@@ -49,7 +49,8 @@ class Manager:
             selection = select_dashboard(row, now)
             profile = profiles[selection.dashboard_id]
             key = "output:" + row["id"]
-            config = replace(Config(**profile["config"]), filename=row["filename"])
+            config = replace(Config(**profile["config"]), filename=row["filename"],
+                             output_format=row["output_format"], mono_threshold=row["mono_threshold"])
             jobs[key] = Job(key, row["name"], profile["id"], config, selection.next_switch)
         return jobs
 
@@ -69,7 +70,7 @@ class Manager:
 
     def request_render(self, key):
         if key not in self.jobs():
-            raise ConfigError("Enable this output and save it before rendering. Dashboards also need their own PNG enabled.")
+            raise ConfigError("Enable this output and save it before rendering. Dashboards also need their own image enabled.")
         self.requested.add(key)
         self.wake.set()
 
@@ -112,8 +113,10 @@ class Manager:
             if revision != self.settings["revision"] or current is None or current.dashboard_id != job.dashboard_id:
                 LOG.info("Discarded superseded capture for %s", key)
                 return True
-            write_png(self.store.config_dir, job.config.filename, data)
-            state.update(last_success=self.clock(), published_dashboard=job.dashboard_id, last_error=None)
+            write_image(self.store.config_dir, job.config.filename, data)
+            state.update(last_success=self.clock(), published_dashboard=job.dashboard_id, last_error=None,
+                         published_width=job.config.width, published_height=job.config.height,
+                         published_format=job.config.output_format, byte_length=len(data))
             LOG.info("Updated %s from dashboard %s (%s × %s)", job.config.filename,
                      job.dashboard_id, job.config.width, job.config.height)
         except asyncio.CancelledError:
@@ -123,7 +126,7 @@ class Manager:
         except Exception as error:
             message = str(error) if isinstance(error, RenderError) else f"Render failed ({type(error).__name__})."
             state["last_error"] = message
-            LOG.error("%s: %s Keeping the previous PNG.", key, message)
+            LOG.error("%s: %s Keeping the previous image.", key, message)
         finally:
             state["rendering"] = False
             self.rendering.cancel()

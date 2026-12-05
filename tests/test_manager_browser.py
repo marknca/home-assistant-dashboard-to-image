@@ -181,5 +181,95 @@ class ManagerBrowserTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(errors, [])
 
 
+    async def test_monochrome_format_preset_preview_and_shared_output(self):
+        from io import BytesIO
+        from PIL import Image
+        from playwright.async_api import async_playwright, expect
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            origin_app = web.Application()
+            async def dashboard(request):
+                return web.Response(text='<body style="margin:0;background:white"><div style="height:240px;background:black"></div></body>', content_type='text/html')
+            origin_app.router.add_get('/', dashboard)
+            origin = TestServer(origin_app)
+            await origin.start_server()
+            self.addAsyncCleanup(origin.close)
+            settings = validate_settings({'dashboards': [{'id': 'default', 'name': 'E-ink', 'config': {
+                'source': str(origin.make_url('/')), 'width': 1600, 'height': 1200, 'render_delay_ms': 0
+            }}]}, root)
+            executable = os.environ.get('BROWSER_EXECUTABLE')
+            store = Store(root/'settings.json', root)
+            manager = Manager(store, settings, executable)
+            server = TestServer(create_app(manager, development=True, start_worker=False))
+            await server.start_server()
+            self.addAsyncCleanup(server.close)
+            async with async_playwright() as playwright:
+                browser = await playwright.chromium.launch(headless=True, executable_path=executable)
+                self.addAsyncCleanup(browser.close)
+                page = await browser.new_page(viewport={'width': 1320, 'height': 1150})
+                errors = []
+                page.on('pageerror', lambda error: errors.append(str(error)))
+                await page.goto(str(server.make_url('/index.html')))
+                await page.get_by_label('Image format', exact=True).select_option('bin')
+                await expect(page.get_by_label('Image filename', exact=True)).to_have_value('dashboard.bin')
+                await page.get_by_role('button', name='Use 800 × 480', exact=True).click()
+                await expect(page.get_by_label('Width (pixels)')).to_have_value('800')
+                await expect(page.get_by_label('Height (pixels)')).to_have_value('480')
+                await page.get_by_label('Monochrome threshold').fill('140')
+                await expect(page.locator('#output-description')).to_contain_text('48,000 bytes')
+
+                async def save():
+                    async with page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method == 'PUT') as info:
+                        await page.get_by_role('button', name='Save changes').click()
+                    response = await info.value
+                    self.assertEqual(response.status, 200, await response.text())
+                    await expect(page.get_by_role('button', name='Save changes')).to_be_enabled()
+
+                await save()
+                await manager.step()
+                data = (root/'www/dashboard.bin').read_bytes()
+                self.assertEqual(data, b'\0'*24000 + b'\xff'*24000)
+                await page.reload()
+                await expect(page.get_by_label('Image format', exact=True)).to_have_value('bin')
+                await expect(page.get_by_label('Monochrome threshold')).to_have_value('140')
+                await expect(page.locator('#preview')).to_be_visible()
+                await expect(page.locator('#status')).to_contain_text('48,000 bytes (BIN)')
+                self.assertEqual(await page.locator('#preview').evaluate('(img) => [img.naturalWidth, img.naturalHeight]'), [800, 480])
+                screenshots = os.environ.get('UI_SCREENSHOT_DIR')
+                if screenshots:
+                    Path(screenshots).mkdir(parents=True, exist_ok=True)
+                    await page.screenshot(path=str(Path(screenshots)/'monochrome.png'), full_page=True)
+                await page.get_by_label('Image format', exact=True).select_option('bmp')
+                await expect(page.get_by_label('Image filename', exact=True)).to_have_value('dashboard.bmp')
+                await expect(page.locator('#output-description')).to_contain_text('48,062 bytes')
+                await save()
+                await manager.step()
+                data = (root/'www/dashboard.bmp').read_bytes()
+                self.assertEqual(len(data), 48062)
+                with Image.open(BytesIO(data)) as decoded:
+                    self.assertEqual(decoded.mode, '1')
+                    self.assertEqual(decoded.size, (800, 480))
+                    self.assertEqual(decoded.getpixel((0, 0)), 0)
+                    self.assertEqual(decoded.getpixel((0, 479)), 255)
+                await page.get_by_role('button', name='Duplicate', exact=True).click()
+                await expect(page.get_by_label('Image format', exact=True)).to_have_value('bmp')
+                await expect(page.get_by_label('Image filename', exact=True)).to_have_value('dashboard-1.bmp')
+                await save()
+                await page.get_by_role('button', name='Shared outputs', exact=True).click()
+                await page.get_by_role('button', name='Add shared output', exact=True).click()
+                await page.get_by_label('Image format', exact=True).select_option('bin')
+                await expect(page.get_by_label('Shared image filename')).to_have_value('rotation-1.bin')
+                await save()
+                for _ in range(3):
+                    await manager.step()
+                self.assertEqual((root/'www/rotation-1.bin').read_bytes(), b'\0'*24000 + b'\xff'*24000)
+                loaded = store.load(root/'unused')
+                self.assertEqual(loaded['outputs'][0]['output_format'], 'bin')
+                self.assertEqual(loaded['dashboards'][0]['config']['output_format'], 'bmp')
+                await page.set_viewport_size({'width': 390, 'height': 844})
+                self.assertTrue(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+                self.assertEqual(errors, [])
+
+
 if __name__ == '__main__':
     unittest.main()

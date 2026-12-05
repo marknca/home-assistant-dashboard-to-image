@@ -1,0 +1,14 @@
+{
+  "source": "/homeassistant/dashboard/dashboard.html",
+  "base_url": "http://homeassistant:8123",
+  "width": 800,
+  "height": 480,
+  "filename": "dashboard.bin",
+  "output_format": "bin",
+  "mono_threshold": 128,
+  "interval_seconds": 300,
+  "render_delay_ms": 2000,
+  "timeout_seconds": 60,
+  "ready_selector": "",
+  "timezone": "America/Toronto"
+}

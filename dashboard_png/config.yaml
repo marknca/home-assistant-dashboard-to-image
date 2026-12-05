@@ -1,7 +1,7 @@
 name: Dashboard PNG
-version: "1.2.1"
+version: "1.3.0"
 slug: dashboard_png
-description: Render HTML or Home Assistant dashboards to scheduled PNG images.
+description: Render HTML or Home Assistant dashboards to PNG, 1-bit BMP, or packed binary images.
 arch:
   - aarch64
   - amd64
@@ -30,6 +30,8 @@ options:
   width: 1600
   height: 1200
   filename: dashboard.png
+  output_format: png
+  mono_threshold: 128
   interval_seconds: 300
   render_delay_ms: 2000
   timeout_seconds: 60
@@ -43,7 +45,9 @@ schema:
   base_url: url
   width: int(1,8192)
   height: int(1,8192)
-  filename: 'match(^[A-Za-z0-9][A-Za-z0-9._-]*\.png$)'
+  filename: 'match(^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|bmp|bin)$)'
+  output_format: list(png|bmp|bin)
+  mono_threshold: int(0,255)
   interval_seconds: int(10,86400)
   render_delay_ms: int(0,60000)
   timeout_seconds: int(5,300)

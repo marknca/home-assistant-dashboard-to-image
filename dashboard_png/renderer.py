@@ -1,4 +1,4 @@
-"""Render trusted HTML into one atomically replaced PNG in Home Assistant www."""
+"""Render HTML or Home Assistant dashboards into an atomically replaced image in www."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from image_output import EncodingError, encode_image, validate_output
 
 LOG = logging.getLogger("dashboard_png")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -149,6 +150,8 @@ class Config:
     source_type: str = "html"
     ha_dashboard_path: str = "/lovelace/0"
     ha_access_token: str = field(default="", repr=False)
+    output_format: str = "png"
+    mono_threshold: int = 128
 
     @classmethod
     def from_mapping(cls, options: dict, config_dir: Path) -> Config:
@@ -158,6 +161,8 @@ class Config:
             raise ConfigError("Unknown option; check the documented option names.")
         values = dict(options)
         values.setdefault("source", str(config_dir / "dashboard/dashboard.html"))
+        if values.get("output_format") in ("bin", "bmp"):
+            values.setdefault("filename", "dashboard." + values["output_format"])
         config = cls(**values)
         for key in ("source", "base_url", "filename", "ready_selector", "timezone", "source_type", "ha_dashboard_path", "ha_access_token"):
             if not isinstance(getattr(config, key), str):
@@ -175,8 +180,10 @@ class Config:
             raise ConfigError("width × height must not exceed 33,554,432 pixels.")
         if config.render_delay_ms >= config.timeout_seconds * 1000:
             raise ConfigError("render_delay_ms must be shorter than timeout_seconds.")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.png", config.filename):
-            raise ConfigError("filename must be a simple .png filename without directories.")
+        try:
+            validate_output(config.output_format, config.filename, config.mono_threshold)
+        except EncodingError as error:
+            raise ConfigError(str(error)) from None
         if not http_url(config.base_url):
             raise ConfigError("base_url must be an HTTP(S) origin without credentials.")
         origin = urlsplit(config.base_url)
@@ -244,7 +251,7 @@ def png_size(data: bytes) -> tuple[int, int]:
     return struct.unpack(">II", data[16:24])
 
 
-def write_png(config_dir: Path, filename: str, data: bytes) -> Path:
+def write_image(config_dir: Path, filename: str, data: bytes) -> Path:
     """Publish only a complete file; a failed replacement keeps the prior image."""
     root = config_dir.resolve()
     directory = root / "www"
@@ -253,7 +260,7 @@ def write_png(config_dir: Path, filename: str, data: bytes) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / filename
     if destination.is_symlink():
-        raise RenderError("The output PNG must not be a symbolic link.")
+        raise RenderError("The output image must not be a symbolic link.")
     temporary = None
     try:
         # Same filesystem is essential for atomic os.replace.
@@ -425,20 +432,38 @@ async def render_png(config: Config, config_dir: Path, executable_path: str | No
     return data
 
 
-async def render_once(config: Config, config_dir: Path, executable_path: str | None = None) -> Path:
+async def render_image(config: Config, config_dir: Path, executable_path: str | None = None) -> bytes:
+    started = time.monotonic()
     data = await render_png(config, config_dir, executable_path)
+    if config.output_format == "png":
+        return data
+    try:
+        async with asyncio.timeout(max(0, config.timeout_seconds - (time.monotonic() - started))):
+            return await asyncio.to_thread(encode_image, data, config.output_format, config.mono_threshold)
+    except TimeoutError:
+        raise RenderTimeoutError("Capture deadline exceeded while encoding the monochrome image.") from None
+    except EncodingError as error:
+        raise RenderError(str(error)) from None
+
+
+# Preserve the existing helper API for PNG-only callers.
+write_png = write_image
+
+
+async def render_once(config: Config, config_dir: Path, executable_path: str | None = None) -> Path:
+    data = await render_image(config, config_dir, executable_path)
     # Short synchronous commit: cancellation cannot leave a background writer publishing later.
-    return write_png(config_dir, config.filename, data)
+    return write_image(config_dir, config.filename, data)
 
 
 def log_failure(error: Exception) -> None:
     # Browser errors may embed source URLs, tokens, or page content.
     if isinstance(error, RenderError):
-        LOG.error("%s Keeping the previous PNG; retrying on the next interval.", error)
+        LOG.error("%s Keeping the previous image; retrying on the next interval.", error)
     else:
         LOG.error(
             "Render failed (%s). Check source access, readiness, and timeout. "
-            "Keeping the previous PNG; retrying on the next interval.",
+            "Keeping the previous image; retrying on the next interval.",
             type(error).__name__,
         )
 

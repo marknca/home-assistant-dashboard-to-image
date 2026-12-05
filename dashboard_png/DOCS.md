@@ -1,6 +1,6 @@
 # Dashboard PNG
 
-Render trusted HTML pages or authenticated Home Assistant dashboards with Chromium and publish PNGs at stable
+Render trusted HTML pages or authenticated Home Assistant dashboards with Chromium and publish PNG, 1-bit BMP, or packed binary images at stable
 URLs. Each dashboard has its own source, dimensions, readiness, and refresh interval.
 Shared outputs can rotate between dashboards or switch at specified local times.
 Defaults for the first dashboard: **1600 × 1200**, **every 300 seconds**, **dashboard.png**.
@@ -45,7 +45,7 @@ file, ZIP download, or subdirectory URL. The project must first be published wit
    For HTML, put `dashboard/dashboard.html` beside `configuration.yaml`, with any
    relative assets in that dashboard directory, and configure its path. For a native
    HA dashboard, follow [Home Assistant dashboards](#home-assistant-dashboards) below.
-   Configure dimensions, filename, and refresh interval, then **Save changes**.
+   Choose the image format, dimensions, filename, and refresh interval, then **Save changes**.
 4. Read the app logs for `Updated dashboard.png from dashboard default (1600 × 1200)`.
 
 If moving from a local install to a repository install, copy your options to the
@@ -82,25 +82,28 @@ Upgrading from **1.1.x to 1.2.0** keeps existing profiles as **HTML file or web 
 sources. Existing PNG URLs, selectors, rotations, and time schedules are preserved.
 Use the web UI to add a native Home Assistant dashboard or change a profile's type.
 
+Upgrading to **1.3.0** keeps all existing outputs as PNG with the same filenames,
+dimensions, and schedules. Monochrome output is opt-in through **Open Web UI**.
+
 ## Multiple dashboards
 
 In **Open Web UI → Dashboards**:
 
 1. Select **Add dashboard**, or **Duplicate** an existing dashboard.
 2. Give it a name, choose its source type, and configure the source and capture settings.
-3. Choose a unique PNG filename, such as `office.png` or `family.png`.
-4. Save. Enabled dashboards with **Publish its own PNG** checked render independently.
+3. Choose an image format and a unique matching filename, such as `office.png`, `family.bmp`, or `display.bin`.
+4. Save. Enabled dashboards with **Publish its own image** checked render independently.
 
 Use **Select dashboard** to switch between saved configurations. **Render now**
 queues an immediate capture of saved settings. Previews and last-success/error
 status are shown for each output. Saving applies changes without restarting the app.
 An edit cancels in-progress work so an old configuration cannot publish afterward.
 
-Turn off **Publish its own PNG** to use a dashboard only in shared outputs. It
+Turn off **Publish its own image** to use a dashboard only in shared outputs. It
 must still be enabled to appear in an enabled shared output. Turn off **Enabled**
 to pause a dashboard; first remove it from any enabled shared outputs. Deleting
 a referenced dashboard is rejected until its schedule entries are removed.
-Pausing or deleting an output retains its last PNG on disk.
+Pausing or deleting an output retains its last image on disk.
 
 ## One URL showing different dashboards
 
@@ -152,12 +155,71 @@ see the previous dashboard until a capture succeeds.
 Each shared image inherits the selected dashboard's width and height. Configure
 the same dimensions on its participating dashboards if the client needs a fixed
 size. Output filenames must have one owner. To rotate into the original
-`dashboard.png`, uncheck **Publish its own PNG** on Default, then give the shared
+`dashboard.png`, uncheck **Publish its own image** on Default, then give the shared
 output that filename. Private source HTML can be reused by multiple dashboards.
 
 At most 32 dashboard configurations and 32 shared outputs are supported, with up
 to 100 entries per rotation or time schedule. One worker processes due outputs;
 these limits do not guarantee the hardware can meet every configured interval.
+
+## Output formats and 1-bit displays
+
+Select **Image format** for each dashboard or shared output. Changing it in the web
+UI updates the filename extension; save to apply. A configuration publishes one
+format. To publish the same source in several formats, duplicate the dashboard or
+create shared outputs referencing it. Existing files remain on disk when renamed.
+Both HTML and native Home Assistant dashboard sources support all three formats.
+
+For an **800 × 480** display, select BIN or BMP, then **Use 800 × 480** in each
+participating dashboard. This sets the browser viewport; your page must fit that
+layout. It does not scale a page designed for 1600 × 1200.
+
+| Format | Filename example | Size at 800 × 480 |
+| --- | --- | --- |
+| PNG, full color | `dashboard.png` | Varies with image content |
+| BIN, 1-bit packed buffer | `dashboard.bin` | **48,000 bytes**, no header |
+| BMP, 1-bit monochrome | `dashboard.bmp` | **48,062 bytes**, including headers and palette |
+
+A 48,000-byte pixel buffer represents 384,000 pixels when row widths are multiples
+of eight. The existing 1600 × 1200 default produces a 240,000-byte BIN; choosing a
+monochrome format alone does not change the dimensions.
+
+**Monochrome conversion:** transparent pixels are composited onto white, then
+converted to grayscale. Brightness below **Monochrome threshold** becomes black;
+all other pixels become white. Default: 128, no dithering. Increase the threshold
+to make more of the image black. The preview shows the actual monochrome output.
+
+**BIN layout:** rows run top to bottom; pixels run left to right. The leftmost
+pixel occupies the most significant bit of each byte, with **1 = white** and
+**0 = black**. Each row starts at a byte boundary. If the width is not divisible
+by eight, unused low bits in the final byte are white. There is no header or
+palette. File size is `ceil(width / 8) × height` bytes. The client must know the
+width, height, and this packing convention; use it as a byte buffer rather than
+as a browser `<img>` source.
+
+**BMP layout:** uncompressed 1-bpp Windows BMP (BI_RGB), 14-byte file header,
+40-byte DIB header, and an 8-byte palette (index 0 black, index 1 white). Pixel
+data starts at byte 62. Rows are stored bottom to top, with the leftmost pixel in
+the most significant bit and each row padded to a multiple of four bytes. File
+size is `62 + ceil(width / 32) × 4 × height`. A valid BMP is larger than the raw
+pixel buffer because it carries this metadata.
+
+Shared outputs have their own format and threshold, overriding the selected
+dashboard's output encoding. Its source, viewport, readiness, and refresh interval
+still come from that dashboard. **All dashboards referenced by a shared BIN must
+have identical width and height**, because a raw buffer cannot signal dimension
+changes. Rotation and time-of-day schedules both support all formats. For example,
+a shared `display.bin` can rotate every five minutes while the same profiles
+publish their own color PNGs.
+
+Request the stable URL `/local/dashboard.bin` or `/local/dashboard.bmp` just like
+PNG, with client caching disabled/revalidated. The web UI converts the published
+file to PNG for its preview without changing the file served to your client.
+BIN previews become available after a successful render in the current app
+session; settings changes or restarts queue enabled outputs for a fresh capture.
+
+For standalone/initial options, see [`monochrome-options.json`](../examples/monochrome-options.json).
+After import, use **Open Web UI** to edit formats along with other settings.
 
 ## Dashboard settings / initial options
 
@@ -170,6 +232,8 @@ ha_access_token: ""
 width: 1600
 height: 1200
 filename: dashboard.png
+output_format: png
+mono_threshold: 128
 interval_seconds: 300
 render_delay_ms: 2000
 timeout_seconds: 60
@@ -185,10 +249,12 @@ timezone: America/Toronto
 | `ha_dashboard_path` | In Home Assistant mode, a dashboard/view path such as `/home/overview`, `/lovelace/0`, or `/dashboard-office/main`. Full URLs must match `base_url`'s origin. |
 | `ha_access_token` | Long-lived access token for Home Assistant mode. Stored privately in app data. Never put it in a URL. Not supplied to HTML sources. |
 | `width`, `height` | Exact output dimensions, 1–8192 each; at most 33,554,432 total pixels. |
-| `filename` | Stable PNG basename, such as `dashboard.png`. No directories; always written in `www`. |
+| `filename` | Stable basename with an extension matching `output_format`: `.png`, `.bin`, or `.bmp`. No directories; always written in `www`. |
+| `output_format` | `png` (default), `bin` (1-bit packed buffer), or `bmp` (1-bit monochrome BMP). |
+| `mono_threshold` | Brightness cutoff, 0–255; default 128. Pixels below it become black, others white. Ignored for PNG. |
 | `interval_seconds` | Start-to-start refresh interval, 10–86400 seconds. Slow renders skip missed intervals. |
 | `render_delay_ms` | Extra settling time after page load and optional readiness, 0–60000 ms. |
-| `timeout_seconds` | Total capture deadline including browser startup, 5–300 seconds. Must exceed the settling delay. |
+| `timeout_seconds` | Total capture deadline including browser startup and image conversion, 5–300 seconds. Must exceed the settling delay. |
 | `ready_selector` | Optional CSS selector that must become visible before capture. HA mode also waits automatically for its connected dashboard/view, even when this is empty. |
 | `timezone` | IANA timezone for browser dates and times, e.g. `America/Toronto` or `Europe/London`. |
 
@@ -216,10 +282,10 @@ the dashboard's normal navigation and styling. It does not change your HA dashbo
 Each capture uses a fresh browser session, authenticates, waits for the live HA
 connection and selected view, then applies the settling delay and waits for fonts
 and visible images, including images inside cards' shadow DOM. Offscreen lazy images
-do not delay the PNG. Increase the settling delay or add a ready selector for custom
+do not delay the capture. Increase the settling delay or add a ready selector for custom
 cards that fetch additional data. Switching source type clears the previous selector.
 Bad tokens, missing views, redirects to a different dashboard, and capture failures
-retain the last successful PNG instead of publishing a login page or fallback view.
+retain the last successful image instead of publishing a login page or fallback view.
 
 Tokens are stored in `/data/dashboards.json` with owner-only file permissions and
 are never returned by the settings/status APIs or printed in logs. The password
@@ -284,14 +350,14 @@ For the existing Focus/Schedule HTML, the visible selector
 A selector must become visible; attaching it to a hidden element will time out.
 
 A timeout, HTTP error, failed image load, or write failure preserves the previous
-PNG. The renderer cannot infer whether an application intentionally displays an
+image. The renderer cannot infer whether an application intentionally displays an
 error message; use the readiness marker to distinguish successful data loading.
 External CSS and script failures can also leave a page partly styled unless your
 readiness logic detects them.
 
 ## Polling the same URL
 
-The PNG is rendered on the app's schedule, independently of image requests.
+The image is rendered on the app's schedule, independently of image requests.
 Consumers can repeatedly fetch the exact same URL. Request revalidation or bypass
 the consumer's cache so that it does not keep displaying a cached image:
 
@@ -309,7 +375,7 @@ curl --fail -H 'Cache-Control: no-cache' \
 
 Home Assistant controls the HTTP headers on `/local/`; this app cannot change
 them. A client or proxy that ignores revalidation may need its own cache disabled.
-Files in `www`, including this PNG, are accessible without Home Assistant login.
+Files in `www`, including all output formats, are accessible without Home Assistant login.
 
 ## Troubleshooting
 
@@ -361,5 +427,6 @@ Files in `www`, including this PNG, are accessible without Home Assistant login.
 - [App configuration and directory mappings](https://contributors.home-assistant.io/apps/reference/configuration/)
 - [Home Assistant ingress](https://contributors.home-assistant.io/apps/guides/ingress/)
 - [Home Assistant static files](https://www.home-assistant.io/integrations/http/#hosting-files)
+- [Microsoft BMP storage and file headers](https://learn.microsoft.com/en-us/windows/win32/gdi/bitmap-storage)
 - [Playwright screenshots](https://playwright.dev/python/docs/screenshots)
 - [Playwright container requirements](https://playwright.dev/python/docs/docker)
